@@ -1,0 +1,106 @@
+# Bot de agenda – Sanitaria Tres Cruces
+
+Bot de Telegram para agendar trabajos y presupuestos **mandando un audio**. Todo gratis: la IA es online (planes gratuitos de **Groq** y **Google Gemini**) y el bot usa menos de 100 MB de RAM en la VPS.
+
+1. El dueño manda un audio (o un texto): *«el martes de la semana que viene a las 10, presupuesto de baño y cocina para Juan Pérez, Chaná 1186 apto 3, teléfono 099 123 456»*.
+2. La IA pasa el audio a texto y saca los datos: nombre, teléfono, dirección, tipo, precio y descripción.
+3. **La fecha y la hora las calcula el código** ([app/fechas.py](app/fechas.py)), no la IA, para que siempre den bien: «sábado de la semana que viene» es el sábado de la semana siguiente (semanas de lunes a domingo), no el de mañana. «A las 3» se toma como 15:00 (horario de trabajo).
+4. Si falta un dato obligatorio (nombre, teléfono, dirección, fecha u hora), **el bot lo pregunta, de a uno**.
+5. Muestra un resumen con la fecha escrita completa («martes 8 de diciembre») y botones **Guardar / Cancelar**. Si algo quedó mal, se corrige con otro audio («no, es a las 11»).
+6. **Recordatorios por Telegram: 1 día antes y 2 horas antes**, con un botón «✅ Hecho».
+
+Solo responde al dueño (`OWNER_CHAT_ID`).
+
+## Pensado para durar (no depende de un modelo de IA)
+
+| Si pasa esto… | …el bot hace esto |
+|---|---|
+| El proveedor da de baja un modelo | **Elige otro solo.** Ningún modelo está fijo en el código: el bot consulta qué modelos hay y usa el mejor. Si el que usaba desaparece, busca otro y reintenta. No hay que tocar nada. |
+| Groq se cae, se queda sin cupo o cierra el plan gratis | **Pasa a Google Gemini** (si cargaste `GEMINI_API_KEY`). |
+| No responde ninguna IA | **Los mensajes de texto siguen funcionando:** los datos se sacan con reglas ([app/reglas.py](app/reglas.py)) y el bot pregunta lo que no entendió. Los audios no funcionan hasta que vuelva la IA, y el bot pide que escribas. |
+| La IA deja de andar | **Te avisa por Telegram** (revisa cada 6 horas) y te avisa cuando vuelve. `/estado` muestra en cualquier momento qué proveedor y qué modelos está usando. |
+
+Solo se usan funciones básicas que tienen todos los proveedores (texto y modo JSON simple). Si algún día aparece otro proveedor gratis, se agrega como una clase más en [app/proveedores.py](app/proveedores.py).
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `/agenda` | Lista los próximos trabajos y presupuestos, con su número |
+| `/editar N` | Modifica el N° N. Después mandás un audio o texto con el cambio («pasalo al jueves a las 4»). También funciona `/editar 5 pasalo al jueves`. Si cambia la fecha o la hora, los recordatorios se reprograman. |
+| `/hecho N` | Lo marca como hecho y deja de mandar recordatorios |
+| `/borrar N` | Lo borra (pide confirmación) |
+| `/cancelar` | Descarta lo que estás cargando |
+| `/estado` | Muestra si la IA está funcionando y con qué modelos |
+
+## Agenda web (PWA)
+
+En tu dominio hay una agenda para instalar en el celular: lista por día, botones para llamar, abrir el mapa y marcar como hecho. Se entra con la clave `WEB_TOKEN`. Para cargar o editar se usa el bot. Para instalarla como app hace falta **HTTPS** (ver más abajo).
+
+## Puesta en marcha en la VPS (Docker)
+
+### 1. Crear el bot en Telegram
+Hablale a **@BotFather** → `/newbot` → copiá el token.
+
+### 2. Claves gratis de IA (sin tarjeta)
+- **Groq** (principal): https://console.groq.com → API Keys → Create API Key.
+- **Gemini** (respaldo, recomendado): https://aistudio.google.com → Get API key.
+
+### 3. Subir y arrancar
+```bash
+# en la VPS (necesita Docker y docker compose)
+cd sanitaria-bot
+cp .env.example .env
+nano .env        # completá TELEGRAM_TOKEN, GROQ_API_KEY, GEMINI_API_KEY y WEB_TOKEN; dejá OWNER_CHAT_ID vacío
+docker compose up -d --build
+```
+
+### 4. Vincular tu chat
+- En Telegram mandale `/start` al bot. Te responde con tu **chat id**.
+- Ponelo en `OWNER_CHAT_ID` del `.env` y reiniciá: `docker compose up -d`
+- Mandale `/estado` para confirmar que la IA anda.
+
+### Comandos útiles
+```bash
+docker compose logs -f          # ver qué está haciendo
+docker compose restart          # reiniciar
+docker compose up -d --build    # actualizar después de cambiar el código
+docker compose cp bot:/data/agenda.db ./backup-agenda.db   # copia de seguridad
+```
+
+### Publicar la PWA con HTTPS
+El compose expone el puerto 8080 solo en `127.0.0.1`. La forma más simple es Caddy, que saca el certificado solo:
+```
+# /etc/caddy/Caddyfile
+agenda.tudominio.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+Si no querés la PWA, dejá `WEB_TOKEN` vacío.
+
+## Límites de los planes gratis
+Para una sola persona sobran: Groq permite unos 1.000 mensajes y 2.000 audios por día, y Gemini tiene su propio cupo diario aparte. Si uno se queda sin cupo, se usa el otro.
+
+> Los audios y datos de los clientes pasan por los servidores de Groq o Google para procesarse.
+
+## Desarrollo local
+```bash
+pip install -r requirements.txt
+cp .env.example .env   # completar
+python -m app.bot
+python -X utf8 tests/prueba_local.py    # flujo completo con IA simulada: cambio de modelo, respaldo, sin IA
+python -X utf8 tests/prueba_fechas.py   # fechas y horas habladas
+python -X utf8 tests/prueba_reglas.py   # extracción sin IA
+```
+
+## Estructura
+```
+app/bot.py          Telegram: audio, preguntas, confirmación, comandos, recordatorios y aviso si cae la IA
+app/ia.py           Orquesta: proveedores de IA en orden y, si no hay ninguno, reglas
+app/proveedores.py  Groq y Gemini, con elección automática de modelo
+app/reglas.py       Extracción de datos sin IA
+app/fechas.py       "el martes de la semana que viene", "a las 3 de la tarde" → fecha y hora exactas
+app/db.py           SQLite
+app/web.py          Servidor de la PWA
+app/static/         PWA (index.html, manifest, service worker, íconos)
+```

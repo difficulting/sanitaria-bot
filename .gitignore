@@ -1,0 +1,9 @@
+# Claves y datos: nunca al repositorio
+.env
+data/
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
