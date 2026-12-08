@@ -2,7 +2,7 @@ import os
 import sqlite3
 from datetime import datetime
 
-from .config import DB_PATH, TZ
+from .config import CHATS_PERMITIDOS, DB_PATH, TZ
 
 CAMPOS = ["nombre", "telefono", "direccion", "fecha", "hora", "tipo", "precio", "descripcion"]
 
@@ -26,7 +26,8 @@ def init():
                 aviso_1 INTEGER NOT NULL DEFAULT 0,          -- 1 día antes enviado
                 aviso_2 INTEGER NOT NULL DEFAULT 0,          -- 2 horas antes enviado
                 transcripcion TEXT,
-                creado TEXT
+                creado TEXT,
+                chat_id INTEGER                              -- chat al que se mandan los recordatorios
             )"""
         )
         # avisos rápidos: "avisame en 10 minutos que llame a Juan"
@@ -35,19 +36,40 @@ def init():
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 cuando TEXT NOT NULL,      -- ISO con zona horaria
                 texto TEXT,
-                enviado INTEGER NOT NULL DEFAULT 0
+                enviado INTEGER NOT NULL DEFAULT 0,
+                chat_id INTEGER
             )"""
         )
+        # bases creadas antes de guardar el chat: se agrega la columna y se asignan al primer chat permitido
+        for tabla in ("citas", "avisos"):
+            if "chat_id" not in {r[1] for r in c.execute(f"PRAGMA table_info({tabla})")}:
+                c.execute(f"ALTER TABLE {tabla} ADD COLUMN chat_id INTEGER")
+            if CHATS_PERMITIDOS:
+                c.execute(f"UPDATE {tabla} SET chat_id = ? WHERE chat_id IS NULL", (CHATS_PERMITIDOS[0],))
 
 
-def crear_aviso(cuando: datetime, texto: str) -> int:
+def _de_chat(chat_id) -> tuple[str, list]:
+    return (" AND chat_id = ?", [chat_id]) if chat_id is not None else ("", [])
+
+
+def chats() -> set[int]:
+    """Chats que tienen algo agendado (para avisarles si se cae la IA)."""
     with _conn() as c:
-        return c.execute("INSERT INTO avisos (cuando, texto) VALUES (?, ?)", (cuando.isoformat(), texto)).lastrowid
+        return {r[0] for r in c.execute(
+            "SELECT chat_id FROM citas WHERE chat_id IS NOT NULL UNION SELECT chat_id FROM avisos WHERE chat_id IS NOT NULL")}
 
 
-def avisos_pendientes() -> list[dict]:
+def crear_aviso(cuando: datetime, texto: str, chat_id: int | None = None) -> int:
     with _conn() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM avisos WHERE enviado = 0 ORDER BY cuando").fetchall()]
+        return c.execute("INSERT INTO avisos (cuando, texto, chat_id) VALUES (?, ?, ?)",
+                         (cuando.isoformat(), texto, chat_id)).lastrowid
+
+
+def avisos_pendientes(chat_id: int | None = None) -> list[dict]:
+    filtro, args = _de_chat(chat_id)
+    with _conn() as c:
+        return [dict(r) for r in c.execute(
+            f"SELECT * FROM avisos WHERE enviado = 0{filtro} ORDER BY cuando", args).fetchall()]
 
 
 def avisos_vencidos(ahora: datetime) -> list[dict]:
@@ -64,12 +86,12 @@ def borrar_aviso(aviso_id: int):
         c.execute("DELETE FROM avisos WHERE id = ?", (aviso_id,))
 
 
-def crear(datos: dict, transcripcion: str = "") -> int:
+def crear(datos: dict, transcripcion: str = "", chat_id: int | None = None) -> int:
     with _conn() as c:
         cur = c.execute(
-            f"INSERT INTO citas ({', '.join(CAMPOS)}, transcripcion, creado) "
-            f"VALUES ({', '.join('?' * len(CAMPOS))}, ?, ?)",
-            [datos.get(k, "") for k in CAMPOS] + [transcripcion, datetime.now(TZ).isoformat()],
+            f"INSERT INTO citas ({', '.join(CAMPOS)}, transcripcion, creado, chat_id) "
+            f"VALUES ({', '.join('?' * len(CAMPOS))}, ?, ?, ?)",
+            [datos.get(k, "") for k in CAMPOS] + [transcripcion, datetime.now(TZ).isoformat(), chat_id],
         )
         return cur.lastrowid
 
@@ -83,9 +105,11 @@ def actualizar(cita_id: int, datos: dict):
         c.execute(f"UPDATE citas SET {sets}{extra} WHERE id = ?", [datos.get(k, "") for k in CAMPOS] + [cita_id])
 
 
-def obtener(cita_id: int):
+def obtener(cita_id: int, chat_id: int | None = None):
+    """Con chat_id, solo la devuelve si es de ese chat (un chat no ve ni toca la agenda de otro)."""
+    filtro, args = _de_chat(chat_id)
     with _conn() as c:
-        r = c.execute("SELECT * FROM citas WHERE id = ?", (cita_id,)).fetchone()
+        r = c.execute(f"SELECT * FROM citas WHERE id = ?{filtro}", [cita_id] + args).fetchone()
         return dict(r) if r else None
 
 
@@ -107,13 +131,14 @@ def marcar_aviso(cita_id: int, cual: int):
             c.execute("UPDATE citas SET aviso_1 = 1 WHERE id = ?", (cita_id,))
 
 
-def proximas(desde_fecha: str, incluir_hechas: bool = False):
-    q = "SELECT * FROM citas WHERE fecha >= ?"
+def proximas(desde_fecha: str, incluir_hechas: bool = False, chat_id: int | None = None):
+    filtro, args = _de_chat(chat_id)
+    q = "SELECT * FROM citas WHERE fecha >= ?" + filtro
     if not incluir_hechas:
         q += " AND estado = 'pendiente'"
     q += " ORDER BY fecha, hora"
     with _conn() as c:
-        return [dict(r) for r in c.execute(q, (desde_fecha,)).fetchall()]
+        return [dict(r) for r in c.execute(q, [desde_fecha] + args).fetchall()]
 
 
 def pendientes_de_aviso():

@@ -6,8 +6,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
-# Chat id del dueño. Si está vacío, el bot responde a /start con el id para configurarlo.
-OWNER_CHAT_ID = int(os.environ.get("OWNER_CHAT_ID") or 0)
+# Opcional. Chats que pueden usar el bot (ids separados por coma; un grupo tiene id negativo).
+# Si está vacío, el bot responde a cualquiera y cada chat tiene su propia agenda.
+CHATS_PERMITIDOS = [int(x) for x in os.environ.get("OWNER_CHAT_ID", "").replace(" ", "").split(",")
+                    if x.lstrip("-").isdigit()]
 
 TZ = ZoneInfo(os.environ.get("TZ_NAME", "America/Montevideo"))
 DB_PATH = os.environ.get("DB_PATH", "data/agenda.db")

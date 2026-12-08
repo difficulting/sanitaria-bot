@@ -10,7 +10,7 @@ Bot de Telegram para agendar trabajos y presupuestos **mandando un audio**. Todo
 6. **Recordatorios por Telegram: 1 día antes y 2 horas antes**, con un botón «✅ Hecho». Si la cita no tiene hora: el día antes a las 9:00 y ese día a las 7:00.
 7. **Avisos rápidos**: «avisame en 10 minutos que llame a Juan», «recordame mañana a las 8 que lleve la llave».
 
-Solo responde al dueño (`OWNER_CHAT_ID`).
+**Quién lo puede usar:** si `OWNER_CHAT_ID` está vacío, responde a cualquiera que le escriba y cada chat (persona o grupo) tiene su propia agenda: ve y modifica solo lo suyo, y los recordatorios llegan al chat donde se agendó. Para que sea privado, poné en `OWNER_CHAT_ID` los chat id permitidos separados por coma.
 
 ## Pensado para durar (no depende de un modelo de IA)
 
@@ -49,14 +49,14 @@ Hablale a **@BotFather** → `/newbot` → copiá el token.
 # en la VPS (necesita Docker y docker compose)
 cd sanitaria-bot
 cp .env.example .env
-nano .env        # completá TELEGRAM_TOKEN y GROQ_API_KEY (y GEMINI_API_KEY si querés respaldo); dejá OWNER_CHAT_ID vacío
+nano .env        # completá TELEGRAM_TOKEN y GROQ_API_KEY (y GEMINI_API_KEY si querés respaldo)
 docker compose up -d --build
 ```
 
-### 4. Vincular tu chat
-- En Telegram mandale `/start` al bot. Te responde con tu **chat id**.
-- Ponelo en `OWNER_CHAT_ID` del `.env` y reiniciá: `docker compose up -d`
-- Mandale `/estado` para confirmar que la IA anda.
+### 4. Probar
+- En Telegram mandale `/estado` al bot para confirmar que la IA anda.
+- Opcional, para que solo lo usen ciertos chats: `/start` te dice el **chat id**; ponelo en `OWNER_CHAT_ID` del `.env` (varios, separados por coma) y reiniciá: `docker compose up -d`.
+- En un grupo, con el modo privacidad de Telegram activado el bot solo ve los comandos y las respuestas a sus mensajes. Para que escuche todos los audios del grupo: @BotFather → `/setprivacy` → Disable, y volvé a agregar el bot al grupo.
 
 ### Comandos útiles
 ```bash

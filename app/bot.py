@@ -15,7 +15,7 @@ from telegram.ext import (
 )
 
 from . import db, fechas, ia
-from .config import AVISO_1_MINUTOS, AVISO_2_MINUTOS, OWNER_CHAT_ID, TELEGRAM_TOKEN, TZ
+from .config import AVISO_1_MINUTOS, AVISO_2_MINUTOS, CHATS_PERMITIDOS, TELEGRAM_TOKEN, TZ
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -81,18 +81,14 @@ def _borrador(ctx) -> dict | None:
     return ctx.user_data.get("borrador")
 
 
-def es_dueno(update: Update) -> bool:
-    return OWNER_CHAT_ID and update.effective_chat and update.effective_chat.id == OWNER_CHAT_ID
+def permitido(update: Update) -> bool:
+    """Sin OWNER_CHAT_ID en el .env, cualquier chat puede usar el bot (cada uno con su agenda)."""
+    chat = update.effective_chat
+    return bool(chat) and (not CHATS_PERMITIDOS or chat.id in CHATS_PERMITIDOS)
 
 
 async def _no_autorizado(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    chat = update.effective_chat
-    if not OWNER_CHAT_ID:
-        await update.effective_message.reply_text(
-            f"Bot sin configurar. Tu chat id es {chat.id}.\n"
-            "Ponelo en OWNER_CHAT_ID del archivo .env y reiniciá el bot."
-        )
-    else:
+    if update.effective_message:
         await update.effective_message.reply_text("Este bot es privado.")
 
 
@@ -100,14 +96,16 @@ async def _no_autorizado(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "👋 Hola, soy la agenda de <b>Sanitaria Tres Cruces</b>.\n\n" + AYUDA, parse_mode=ParseMode.HTML
+        "👋 Hola, soy la agenda de <b>Sanitaria Tres Cruces</b>.\n\n" + AYUDA
+        + f"\n\n<i>Chat id: {update.effective_chat.id}</i>", parse_mode=ParseMode.HTML
     )
 
 
 async def cmd_agenda(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     hoy = datetime.now(TZ).date().isoformat()
-    citas = db.proximas(hoy)
-    avisos = db.avisos_pendientes()
+    chat = update.effective_chat.id
+    citas = db.proximas(hoy, chat_id=chat)
+    avisos = db.avisos_pendientes(chat)
     if not citas and not avisos:
         await update.message.reply_text("No hay trabajos, presupuestos ni avisos pendientes. 🎉")
         return
@@ -133,7 +131,7 @@ async def cmd_agenda(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def agendar_aviso(msg, cuando: datetime, que: str):
-    db.crear_aviso(cuando, que)
+    db.crear_aviso(cuando, que, msg.chat_id)
     minutos = max(1, round((cuando - datetime.now(TZ)).total_seconds() / 60))
     en = f"en {minutos} min" if minutos < 60 else f"en {minutos // 60} h {minutos % 60:02d} min" \
         if minutos < 24 * 60 else fecha_larga(cuando.date().isoformat())
@@ -167,7 +165,7 @@ def _id_de_args(ctx) -> int | None:
 
 async def cmd_editar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     cita_id = _id_de_args(ctx)
-    cita = db.obtener(cita_id) if cita_id else None
+    cita = db.obtener(cita_id, update.effective_chat.id) if cita_id else None
     if not cita:
         await update.message.reply_text("Decime cuál: /editar N (el número lo ves en /agenda).")
         return
@@ -189,7 +187,7 @@ async def cmd_editar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_hecho(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     cita_id = _id_de_args(ctx)
-    if not cita_id or not db.obtener(cita_id):
+    if not cita_id or not db.obtener(cita_id, update.effective_chat.id):
         await update.message.reply_text("Decime cuál: /hecho N")
         return
     db.marcar_hecho(cita_id)
@@ -198,7 +196,7 @@ async def cmd_hecho(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_borrar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     cita_id = _id_de_args(ctx)
-    cita = db.obtener(cita_id) if cita_id else None
+    cita = db.obtener(cita_id, update.effective_chat.id) if cita_id else None
     if not cita:
         await update.message.reply_text("Decime cuál: /borrar N")
         return
@@ -297,9 +295,13 @@ async def procesar(update: Update, ctx: ContextTypes.DEFAULT_TYPE, texto: str):
 async def on_boton(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
-    if not es_dueno(update):
+    if not permitido(update):
         return
+    chat = q.message.chat_id
     accion = q.data
+    if accion.startswith(("borrar:", "hecho:")) and not db.obtener(int(accion.split(":")[1]), chat):
+        await q.edit_message_reply_markup(None)
+        return
 
     if accion == "guardar":
         b = _borrador(ctx)
@@ -311,7 +313,7 @@ async def on_boton(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             db.actualizar(b["editando"], b["datos"])
             cita_id, texto = b["editando"], "✏️ Cambios guardados"
         else:
-            cita_id = db.crear(b["datos"], b["transcripcion"])
+            cita_id = db.crear(b["datos"], b["transcripcion"], chat)
             texto = "✅ Agendado"
         ctx.user_data.pop("borrador", None)
         await q.edit_message_text(
@@ -351,13 +353,19 @@ def avisos_debidos(citas: list[dict], ahora: datetime) -> list[tuple[dict, int]]
 async def job_recordatorios(ctx: ContextTypes.DEFAULT_TYPE):
     ahora = datetime.now(TZ)
     for a in db.avisos_vencidos(ahora):
+        if a["chat_id"] is None:  # no se sabe a quién mandarlo
+            db.marcar_aviso_enviado(a["id"])
+            continue
         try:
-            await ctx.bot.send_message(OWNER_CHAT_ID, f"⏰ <b>Aviso</b>\n\n{escape(a['texto'])}", parse_mode=ParseMode.HTML)
+            await ctx.bot.send_message(a["chat_id"], f"⏰ <b>Aviso</b>\n\n{escape(a['texto'])}", parse_mode=ParseMode.HTML)
             db.marcar_aviso_enviado(a["id"])
         except Exception:
             log.exception("No se pudo mandar el aviso %s", a["id"])
 
     for cita, cual in avisos_debidos(db.pendientes_de_aviso(), ahora):
+        if cita["chat_id"] is None:
+            db.marcar_aviso(cita["id"], cual)
+            continue
         inicio = ia.inicio_para_avisos(cita)
         minutos = int((inicio - ahora).total_seconds() // 60)
         cuando = f"en {minutos // 60} h {minutos % 60:02d} min" if minutos >= 60 else f"en {minutos} min"
@@ -368,7 +376,7 @@ async def job_recordatorios(ctx: ContextTypes.DEFAULT_TYPE):
         botones = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Hecho", callback_data=f"hecho:{cita['id']}")]])
         try:
             await ctx.bot.send_message(
-                OWNER_CHAT_ID, f"{titulo}\n\n{ficha(cita, cita['id'])}",
+                cita["chat_id"], f"{titulo}\n\n{ficha(cita, cita['id'])}",
                 parse_mode=ParseMode.HTML, reply_markup=botones,
             )
             db.marcar_aviso(cita["id"], cual)
@@ -390,12 +398,12 @@ async def cmd_estado(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def job_chequeo_ia(ctx: ContextTypes.DEFAULT_TYPE):
-    """Avisa al dueño solo cuando la IA deja de funcionar o vuelve."""
+    """Avisa solo cuando la IA deja de funcionar o vuelve, a los chats configurados y a los que usan la agenda."""
     estado = await ia.chequear()
     anda = any(e.startswith("✅") for e in estado)
     antes = ctx.bot_data.get("ia_anda", True)
     ctx.bot_data["ia_anda"] = anda
-    if not OWNER_CHAT_ID or anda == antes:
+    if anda == antes:
         return
     if anda:
         texto = "✅ La IA volvió a funcionar."
@@ -404,7 +412,11 @@ async def job_chequeo_ia(ctx: ContextTypes.DEFAULT_TYPE):
                  + escape("\n".join(estado) or "Sin claves configuradas.")
                  + "\n\nMientras tanto mandame los datos por texto. Revisá las claves en el .env "
                  "o agregá GEMINI_API_KEY como respaldo.")
-    await ctx.bot.send_message(OWNER_CHAT_ID, texto, parse_mode=ParseMode.HTML)
+    for chat in set(CHATS_PERMITIDOS) | db.chats():
+        try:
+            await ctx.bot.send_message(chat, texto, parse_mode=ParseMode.HTML)
+        except Exception:
+            log.exception("No se pudo avisar al chat %s", chat)
 
 
 # ---------------------------------------------------------------- arranque
@@ -425,7 +437,8 @@ async def _post_init(app: Application):
 def crear_app() -> Application:
     app = Application.builder().token(TELEGRAM_TOKEN).post_init(_post_init).build()
 
-    dueno = filters.Chat(OWNER_CHAT_ID) if OWNER_CHAT_ID else filters.Chat(chat_id=[])
+    # sin OWNER_CHAT_ID en el .env: abierto a cualquier chat
+    dueno = filters.Chat(chat_id=CHATS_PERMITIDOS) if CHATS_PERMITIDOS else filters.ALL
     app.add_handler(CommandHandler(["start", "ayuda", "help"], cmd_start, filters=dueno))
     app.add_handler(CommandHandler("agenda", cmd_agenda, filters=dueno))
     app.add_handler(CommandHandler(["editar", "modificar"], cmd_editar, filters=dueno))
@@ -436,8 +449,9 @@ def crear_app() -> Application:
     app.add_handler(CommandHandler(["avisame", "recordame"], cmd_avisame, filters=dueno))
     app.add_handler(MessageHandler(dueno & (filters.VOICE | filters.AUDIO), on_voz))
     app.add_handler(MessageHandler(dueno & filters.TEXT & ~filters.COMMAND, on_texto))
-    app.add_handler(CallbackQueryHandler(on_boton))  # los botones solo aparecen en el chat del dueño
-    app.add_handler(MessageHandler(~dueno, _no_autorizado))
+    app.add_handler(CallbackQueryHandler(on_boton))  # on_boton revisa el chat y de quién es la cita
+    if CHATS_PERMITIDOS:
+        app.add_handler(MessageHandler(~dueno, _no_autorizado))
 
     app.job_queue.run_repeating(job_recordatorios, interval=30, first=10)
     app.job_queue.run_repeating(job_chequeo_ia, interval=6 * 3600, first=30)

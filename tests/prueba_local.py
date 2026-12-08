@@ -59,6 +59,30 @@ db.marcar_aviso_enviado(a)
 assert db.avisos_vencidos(ahora + timedelta(hours=1)) == []
 print("1b. Citas sin hora y avisos rápidos ok")
 
+# cada chat tiene su agenda: un chat no ve ni toca las citas de otro
+c1 = db.crear(d, "", chat_id=-100)
+c2 = db.crear(d, "", chat_id=200)
+assert db.obtener(c1, -100) and db.obtener(c1, 200) is None and db.obtener(c1)["chat_id"] == -100
+assert [c["id"] for c in db.proximas("2026-01-01", chat_id=200)] == [c2]
+db.crear_aviso(ahora, "x", 200)
+assert len(db.avisos_pendientes(200)) == 1 and db.avisos_pendientes(-100) == []
+assert {-100, 200} <= db.chats()
+
+# base vieja sin la columna chat_id: se agrega sola y se asigna al primer chat permitido (OWNER_CHAT_ID=42)
+import sqlite3  # noqa: E402
+vieja = os.path.join(tmp, "vieja.db")
+with sqlite3.connect(vieja) as cx:
+    cx.execute("CREATE TABLE citas (id INTEGER PRIMARY KEY, nombre TEXT, telefono TEXT, direccion TEXT, fecha TEXT, "
+               "hora TEXT, tipo TEXT, precio TEXT, descripcion TEXT, estado TEXT DEFAULT 'pendiente', aviso_1 INTEGER "
+               "DEFAULT 0, aviso_2 INTEGER DEFAULT 0, transcripcion TEXT, creado TEXT)")
+    cx.execute("CREATE TABLE avisos (id INTEGER PRIMARY KEY, cuando TEXT, texto TEXT, enviado INTEGER DEFAULT 0)")
+    cx.execute("INSERT INTO citas (nombre, fecha) VALUES ('viejo', '2026-12-20')")
+db.DB_PATH, actual = vieja, db.DB_PATH
+db.init()
+assert db.obtener(1)["chat_id"] == 42
+db.DB_PATH = actual
+print("1c. Agenda por chat y migración de bases viejas ok")
+
 
 # ---------------------------------------------------------------- IA simulada
 BASE = dict(nombre="", telefono="", direccion="", fecha_texto="", hora_texto="", tipo="", precio="", descripcion="")
