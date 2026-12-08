@@ -14,7 +14,7 @@ from telegram.ext import (
     filters,
 )
 
-from . import db, fechas, ia, web
+from . import db, fechas, ia
 from .config import AVISO_1_MINUTOS, AVISO_2_MINUTOS, OWNER_CHAT_ID, TELEGRAM_TOKEN, TZ
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
@@ -420,7 +420,6 @@ async def _post_init(app: Application):
         ("estado", "Ver si la IA está funcionando"),
         ("start", "Ayuda"),
     ])
-    await web.iniciar()
 
 
 def crear_app() -> Application:

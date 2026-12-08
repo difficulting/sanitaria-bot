@@ -6,9 +6,6 @@ services:
     env_file: .env
     volumes:
       - datos:/data
-    ports:
-      # La PWA queda solo en localhost; publicala con HTTPS detrás de un proxy (ver README).
-      - "127.0.0.1:8080:8080"
     deploy:
       resources:
         limits:

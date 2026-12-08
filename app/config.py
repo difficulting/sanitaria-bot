@@ -21,9 +21,6 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GROQ_WHISPER_MODEL = os.environ.get("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo,whisper-large-v3")
 GROQ_CHAT_MODEL = os.environ.get("GROQ_CHAT_MODEL", "openai/gpt-oss-20b,openai/gpt-oss-120b")
 
-# PWA (agenda web)
-WEB_PORT = int(os.environ.get("WEB_PORT", "8080"))
-WEB_TOKEN = os.environ.get("WEB_TOKEN", "")
 
 # Recordatorios: cuántos minutos antes de cada cita (1 día y 2 horas). Para probar se pueden achicar en el .env.
 AVISO_1_MINUTOS = int(os.environ.get("AVISO_1_MINUTOS") or 24 * 60)

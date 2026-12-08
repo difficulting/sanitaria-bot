@@ -13,7 +13,6 @@ COPY app ./app
 # La base de datos queda en el volumen /data (sobrevive a reinicios y actualizaciones).
 RUN useradd -m bot && mkdir -p /data && chown bot /data
 VOLUME ["/data"]
-EXPOSE 8080
 USER bot
 
 CMD ["python", "-m", "app.bot"]

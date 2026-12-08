@@ -8,12 +8,12 @@ import tempfile
 from datetime import datetime, timedelta
 
 tmp = tempfile.mkdtemp()
-os.environ.update(DB_PATH=os.path.join(tmp, "t.db"), WEB_TOKEN="secreto", WEB_PORT="18080",
+os.environ.update(DB_PATH=os.path.join(tmp, "t.db"),
                   TELEGRAM_TOKEN="123:abc", OWNER_CHAT_ID="42", GROQ_API_KEY="gsk_falsa", GEMINI_API_KEY="gem_falsa")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from aiohttp import web as w  # noqa: E402
+from aiohttp import web as w  # noqa: E402  (solo para simular Groq y Gemini)
 
-from app import bot, db, ia, web  # noqa: E402
+from app import bot, db, ia  # noqa: E402
 from app.config import TZ  # noqa: E402
 
 ahora = datetime(2026, 12, 4, 15, 58, tzinfo=TZ)  # viernes
@@ -139,8 +139,6 @@ async def servidor(rutas, puerto):
 
 
 async def pruebas_async():
-    import aiohttp
-
     await servidor([("GET", "/models", groq_models), ("POST", "/chat/completions", groq_chat),
                     ("POST", "/audio/transcriptions", groq_audio)], 18081)
     await servidor([("GET", "/models", gemini_models), ("POST", "/models/{modelo}:generateContent", gemini_generar)], 18082)
@@ -200,25 +198,9 @@ async def pruebas_async():
     groq["caido"] = gemini["caido"] = False
     assert any(e.startswith("✅") for e in await ia.chequear())
 
-    # PWA
-    await web.iniciar()
-    async with aiohttp.ClientSession() as s:
-        async with s.get("http://127.0.0.1:18080/api/citas") as r:
-            assert r.status == 401
-        h = {"Authorization": "Bearer secreto"}
-        async with s.get("http://127.0.0.1:18080/api/citas", headers=h) as r:
-            j = await r.json(); assert r.status == 200 and j["citas"][0]["nombre"] == "Juan"
-        async with s.post(f"http://127.0.0.1:18080/api/citas/{i}/hecho", headers=h, json={"hecho": True}) as r:
-            assert r.status == 200
-        for p in ["/", "/sw.js", "/manifest.webmanifest", "/icon-192.png"]:
-            async with s.get("http://127.0.0.1:18080" + p) as r:
-                assert r.status == 200, p
-    assert db.obtener(i)["estado"] == "hecho"
-    print("6. PWA ok")
-
 
 asyncio.run(pruebas_async())
 
 app = bot.crear_app()
-print("7. Bot arma", sum(len(h) for h in app.handlers.values()), "handlers")
+print("6. Bot arma", sum(len(h) for h in app.handlers.values()), "handlers")
 print("TODO OK")
